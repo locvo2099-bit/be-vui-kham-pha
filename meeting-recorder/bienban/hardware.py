@@ -30,6 +30,7 @@ class Recommendation:
     whisper_device: str
     whisper_compute: str
     llm_model: str
+    live_whisper_model: str = "small"
     notes: list[str] = field(default_factory=list)
 
 
@@ -111,18 +112,24 @@ def recommend(hw: HardwareInfo) -> Recommendation:
     else:
         w_model, w_dev, w_comp = "base", "cpu", "int8"
 
+    # Chỉ dùng model có giấy phép cho phép dùng trong công ty (Qwen 2.5 7B / 1.5B: Apache 2.0).
     if hw.ram_gb >= 15 or (gpu_ok and (hw.gpu_vram_gb or 0) >= 8):
         tier, llm = "manh", "qwen2.5:7b"
     elif hw.ram_gb >= 7:
-        tier, llm = "kha", "qwen2.5:3b"
-        notes.append("RAM 8GB: dùng model tóm tắt 3B, nên đóng bớt trình duyệt khi tóm tắt.")
+        tier, llm = "kha", "qwen2.5:7b"
+        notes.append("RAM 8GB: model AI 7B chạy được nhưng chậm, nên đóng bớt trình duyệt khi dùng.")
     else:
         tier, llm = "yeu", "qwen2.5:1.5b"
-        notes.append("RAM thấp: chất lượng tóm tắt hạn chế, có thể dùng chế độ tóm tắt nhanh (không AI).")
+        notes.append("RAM thấp: dịch/tóm tắt bằng AI trên máy kém chính xác; nên dùng nút 'Gửi sang Claude'.")
+
+    # Phụ đề trực tiếp cần nhanh: GPU dùng model lớn, CPU dùng model nhỏ
+    live_w = "large-v3-turbo" if gpu_ok else ("small" if hw.cpu_cores >= 4 else "base")
+    if not gpu_ok:
+        notes.append(f"Phụ đề trực tiếp dùng Whisper '{live_w}' cho kịp tốc độ; ký lục sau họp vẫn dùng model lớn.")
 
     if hw.free_disk_gb < 10:
         notes.append(f"Ổ đĩa chỉ còn {hw.free_disk_gb} GB trống, cần khoảng 6-8 GB cho các model.")
-    return Recommendation(tier, w_model, w_dev, w_comp, llm, notes)
+    return Recommendation(tier, w_model, w_dev, w_comp, llm, live_w, notes)
 
 
 def report(hw: HardwareInfo, rec: Recommendation) -> str:
@@ -137,7 +144,8 @@ def report(hw: HardwareInfo, rec: Recommendation) -> str:
         "",
         f"Đánh giá máy : {tier_name}",
         f"Nhận dạng giọng nói : Whisper {rec.whisper_model} ({rec.whisper_device}, {rec.whisper_compute})",
-        f"Tóm tắt (Ollama)    : {rec.llm_model}",
+        f"Tóm tắt & dịch (Ollama) : {rec.llm_model}",
+        f"Phụ đề trực tiếp    : Whisper {rec.live_whisper_model}",
     ]
     lines += [f"- {n}" for n in rec.notes]
     return "\n".join(lines)

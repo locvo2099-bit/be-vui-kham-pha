@@ -32,7 +32,15 @@ LABELS = {
         "sign_sec": "書記", "sign_hint": "(署名)", "appendix": "付録：発言記録",
         "footer_ai": "本議事録はオフラインAI ({m}) により自動作成されました。発行前に内容をご確認ください。",
         "footer_quick": "本議事録は自動作成されました(簡易モード)。発行前に内容をご確認ください。",
+        "live": "付録：リアルタイム翻訳",
     },
+}
+LABELS["vi"]["live"] = "PHỤ LỤC: PHỤ ĐỀ DỊCH TRỰC TIẾP"
+# Song ngữ: ghép nhãn tiếng Việt và tiếng Nhật
+LABELS["vi+ja"] = {
+    k: (LABELS["vi"][k] if k in ("no", "none") or LABELS["vi"][k] == LABELS["ja"][k]
+        else f"{LABELS['vi'][k]}{chr(10) if k.startswith('footer') else ' / '}{LABELS['ja'][k]}")
+    for k in LABELS["vi"]
 }
 
 FONT_LATIN = "Times New Roman"
@@ -82,7 +90,7 @@ def _bullets(doc, items: list[str], none_text: str):
 
 
 def export_docx(path: str, m: Minutes, segments: list[Segment] | None = None, lang: str = "vi",
-                include_transcript: bool = True) -> str:
+                include_transcript: bool = True, live: list[dict] | None = None) -> str:
     L = LABELS.get(lang, LABELS["vi"])
     doc = Document()
     sec = doc.sections[0]
@@ -158,7 +166,7 @@ def export_docx(path: str, m: Minutes, segments: list[Segment] | None = None, la
             r.italic = italic
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
-    footer = (L["footer_ai"].format(m=m.method[3:]) if m.method.startswith("ai:") else L["footer_quick"])
+    footer = (L["footer_ai"].replace("{m}", m.method[3:]) if m.method.startswith("ai:") else L["footer_quick"])
     p = sec.footer.paragraphs[0]
     _set_font(p.add_run(footer), 9, color=RGBColor(0x80, 0x80, 0x80))
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -171,6 +179,18 @@ def export_docx(path: str, m: Minutes, segments: list[Segment] | None = None, la
             p.paragraph_format.space_after = Pt(2)
             _set_font(p.add_run(f"[{fmt_time(s.start)}] "), 10, True, RGBColor(0x44, 0x66, 0xAA))
             _set_font(p.add_run(s.text), 11)
+
+    if include_transcript and live and any(x.get("translation") for x in live):
+        doc.add_page_break()
+        _para(doc, L["live"], size=14, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=10)
+        t = doc.add_table(rows=0, cols=3)
+        t.style = "Table Grid"
+        for x in live:
+            cells = t.add_row().cells
+            for cell, text, w in zip(cells, (fmt_time(x.get("t", 0)), x.get("text", ""), x.get("translation", "")),
+                                     (Cm(2.0), Cm(7.0), Cm(7.0))):
+                cell.width = w
+                _set_font(cell.paragraphs[0].add_run(text), 10)
 
     doc.save(path)
     return path

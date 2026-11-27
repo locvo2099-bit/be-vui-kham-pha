@@ -4,3 +4,4 @@ requests>=2.31
 python-docx>=1.1
 psutil>=5.9
 PyAudioWPatch>=0.2.12; sys_platform == "win32"
+pyttsx3>=2.90; sys_platform == "win32"

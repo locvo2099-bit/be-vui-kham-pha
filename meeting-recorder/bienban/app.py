@@ -12,16 +12,18 @@ from datetime import datetime
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from . import APP_NAME, __version__, hardware, storage
+from . import APP_NAME, __version__, claude_bridge, hardware, storage
 from .config import Settings
 from .minutes import Minutes
+from .subtitle import SubtitleWindow
 from .summarizer import OllamaClient, summarize_llm, summarize_quick
 from .transcriber import fmt_time, segments_to_text, transcribe
 
 WHISPER_MODELS = ["large-v3-turbo", "large-v3", "medium", "small", "base"]
-LLM_MODELS = ["qwen2.5:7b", "qwen2.5:14b", "qwen2.5:3b", "qwen2.5:1.5b", "gemma3:4b", "llama3.1:8b"]
+# chỉ liệt kê model có giấy phép Apache 2.0 (dùng được trong công ty)
+LLM_MODELS = ["qwen2.5:7b", "qwen2.5:14b", "qwen2.5:1.5b"]
 LANGS = {"Tiếng Việt + Nhật (tự nhận)": "vi+ja", "Tiếng Việt": "vi", "Tiếng Nhật": "ja"}
-OUT_LANGS = {"Tiếng Việt": "vi", "日本語": "ja"}
+OUT_LANGS = {"Tiếng Việt": "vi", "日本語": "ja", "Song ngữ Việt-Nhật": "vi+ja"}
 AUDIO_TYPES = [("File âm thanh/video", "*.wav *.mp3 *.m4a *.aac *.ogg *.flac *.wma *.mp4 *.webm *.mkv"),
                ("Tất cả", "*.*")]
 
@@ -125,10 +127,19 @@ class App(tk.Tk):
         ttk.Combobox(f, textvariable=self.var_lang, values=list(LANGS), state="readonly", width=30
                      ).grid(row=3, column=1, sticky="w", pady=4)
 
+        live = ttk.Frame(f)
+        live.grid(row=4, column=1, columnspan=3, sticky="w", pady=4)
+        self.var_live = tk.BooleanVar(value=self.settings.live_translate)
+        ttk.Checkbutton(live, text="Bật phụ đề dịch trực tiếp Việt ⇄ Nhật", variable=self.var_live
+                        ).pack(side=tk.LEFT)
+        self.var_tts = tk.BooleanVar(value=self.settings.tts)
+        ttk.Checkbutton(live, text="Đọc to bản dịch (nên đeo tai nghe)", variable=self.var_tts
+                        ).pack(side=tk.LEFT, padx=18)
+
         self.lbl_timer = ttk.Label(f, text="00:00:00", style="Timer.TLabel")
-        self.lbl_timer.grid(row=4, column=0, columnspan=4, pady=(24, 6))
+        self.lbl_timer.grid(row=4 + 10, column=0, columnspan=4, pady=(24, 6))
         lv = ttk.Frame(f)
-        lv.grid(row=5, column=0, columnspan=4)
+        lv.grid(row=15, column=0, columnspan=4)
         ttk.Label(lv, text="Micro").grid(row=0, column=0, padx=4)
         self.lvl_mic = ttk.Progressbar(lv, maximum=1.0, length=260)
         self.lvl_mic.grid(row=0, column=1)
@@ -137,7 +148,7 @@ class App(tk.Tk):
         self.lvl_sys.grid(row=1, column=1, pady=4)
 
         btns = ttk.Frame(f)
-        btns.grid(row=6, column=0, columnspan=4, pady=18)
+        btns.grid(row=16, column=0, columnspan=4, pady=18)
         self.btn_rec = ttk.Button(btns, text="●  Bắt đầu ghi âm", style="Big.TButton", command=self.start_record)
         self.btn_pause = ttk.Button(btns, text="❚❚  Tạm dừng", style="Big.TButton", command=self.toggle_pause,
                                     state=tk.DISABLED)
@@ -151,7 +162,7 @@ class App(tk.Tk):
         ttk.Label(f, style="Hint.TLabel", justify=tk.LEFT, text=(
             "Mẹo: đặt laptop giữa bàn họp, mở âm lượng loa vừa phải khi họp online.\n"
             "Mọi xử lý (chuyển giọng nói, tóm tắt) đều chạy trên máy này, không gửi dữ liệu ra ngoài."
-        )).grid(row=7, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        )).grid(row=17, column=0, columnspan=4, sticky="w", pady=(10, 0))
         f.columnconfigure(2, weight=1)
         self.load_devices()
 
@@ -187,12 +198,17 @@ class App(tk.Tk):
         ttk.Button(bar, text="Tóm tắt lại", command=self.resummarize).pack(side=tk.LEFT)
         ttk.Label(bar, text="Ngôn ngữ ký lục").pack(side=tk.LEFT, padx=(14, 4))
         self.var_out_lang = tk.StringVar(value=self._key(OUT_LANGS, self.settings.output_language))
-        ttk.Combobox(bar, textvariable=self.var_out_lang, values=list(OUT_LANGS), state="readonly", width=11
+        ttk.Combobox(bar, textvariable=self.var_out_lang, values=list(OUT_LANGS), state="readonly", width=18
                      ).pack(side=tk.LEFT)
         self.var_with_tr = tk.BooleanVar(value=True)
         ttk.Checkbutton(bar, text="Kèm bản ghi lời nói", variable=self.var_with_tr).pack(side=tk.LEFT, padx=14)
         ttk.Button(bar, text="💾  Xuất file Word (.docx)", style="Big.TButton", command=self.export_word
                    ).pack(side=tk.RIGHT)
+        cl = ttk.LabelFrame(f, text="Dùng Claude (miễn phí qua gói claude.ai của bạn)", padding=6)
+        cl.pack(fill=tk.X, pady=(8, 0))
+        ttk.Button(cl, text="📋  1. Gửi sang Claude", command=self.send_to_claude).pack(side=tk.LEFT)
+        ttk.Button(cl, text="📥  2. Dán kết quả từ Claude", command=self.paste_from_claude).pack(side=tk.LEFT, padx=8)
+        ttk.Label(cl, style="Hint.TLabel", text="Trên claude.ai: Ctrl+V → Enter → bấm Copy dưới câu trả lời → bấm nút 2.").pack(side=tk.LEFT, padx=6)
         ttk.Label(f, text="Nội dung ký lục: sửa trực tiếp bên dưới, giữ nguyên các dòng tiêu đề bắt đầu bằng #",
                   style="Hint.TLabel").pack(anchor="w", pady=(6, 0))
         self.txt_min = self._textbox(f)
@@ -217,24 +233,33 @@ class App(tk.Tk):
         self.var_llm = tk.StringVar(value=self.settings.llm_model)
         self.var_use_llm = tk.BooleanVar(value=self.settings.use_llm)
         self.var_hot = tk.StringVar(value=self.settings.hotwords)
+        self.var_lwm = tk.StringVar(value=self.settings.live_whisper_model)
+        self.var_tm = tk.StringVar(value=self.settings.translate_model)
         self.var_dir = tk.StringVar(value=self.settings.meetings_dir)
         rows = [
             ("Model nhận dạng giọng nói", ttk.Combobox(st, textvariable=self.var_wm, values=WHISPER_MODELS, width=24)),
             ("Chạy trên", ttk.Combobox(st, textvariable=self.var_dev, values=["cpu", "cuda"], state="readonly",
                                        width=24)),
             ("Model AI tóm tắt (Ollama)", ttk.Combobox(st, textvariable=self.var_llm, values=LLM_MODELS, width=24)),
+            ("Phụ đề: model nhận dạng", ttk.Combobox(st, textvariable=self.var_lwm, values=WHISPER_MODELS,
+                                                     width=24)),
+            ("Phụ đề: model dịch (Ollama)", ttk.Combobox(st, textvariable=self.var_tm, values=LLM_MODELS,
+                                                         width=24)),
             ("Từ khoá / tên riêng", ttk.Entry(st, textvariable=self.var_hot, width=50)),
             ("Thư mục lưu cuộc họp", ttk.Entry(st, textvariable=self.var_dir, width=50)),
         ]
         for i, (label, w) in enumerate(rows):
             ttk.Label(st, text=label).grid(row=i, column=0, sticky="w", pady=3, padx=(0, 8))
             w.grid(row=i, column=1, sticky="we", pady=3)
-        ttk.Button(st, text="Chọn...", command=self.choose_dir).grid(row=4, column=2, padx=4)
-        ttk.Checkbutton(st, text="Dùng AI để tóm tắt (bỏ chọn = chế độ nhanh, không cần Ollama)",
-                        variable=self.var_use_llm).grid(row=5, column=0, columnspan=3, sticky="w", pady=3)
+        ttk.Button(st, text="Chọn...", command=self.choose_dir).grid(row=6, column=2, padx=4)
+        ttk.Checkbutton(st, text="Dùng AI trên máy để tóm tắt (bỏ chọn = chế độ nhanh, không cần Ollama)",
+                        variable=self.var_use_llm).grid(row=7, column=0, columnspan=3, sticky="w", pady=3)
         ttk.Label(st, style="Hint.TLabel", text="Từ khoá: tên người, tên dự án... cách nhau bằng dấu phẩy, "
-                  "giúp nhận dạng đúng hơn.").grid(row=6, column=0, columnspan=3, sticky="w")
-        ttk.Button(st, text="Lưu cài đặt", command=self.save_settings).grid(row=7, column=1, sticky="w", pady=8)
+                  "giúp nhận dạng và dịch đúng hơn.").grid(row=8, column=0, columnspan=3, sticky="w")
+        sb = ttk.Frame(st)
+        sb.grid(row=9, column=1, sticky="w", pady=8)
+        ttk.Button(sb, text="Lưu cài đặt", command=self.save_settings).pack(side=tk.LEFT)
+        ttk.Button(sb, text="🔤 Thử dịch", command=self.try_translate).pack(side=tk.LEFT, padx=8)
         st.columnconfigure(1, weight=1)
 
         ol = ttk.LabelFrame(f, text="AI tóm tắt offline (Ollama)", padding=8)
@@ -245,6 +270,8 @@ class App(tk.Tk):
                    command=lambda: webbrowser.open("https://ollama.com/download/windows")).pack(fill=tk.X, pady=(8, 2))
         ttk.Button(ol, text="2. Tải model AI đã chọn", command=self.pull_llm).pack(fill=tk.X, pady=2)
         ttk.Button(ol, text="3. Tải model nhận dạng giọng nói", command=self.download_whisper
+                   ).pack(fill=tk.X, pady=2)
+        ttk.Button(ol, text="4. Tải model phụ đề trực tiếp", command=lambda: self.download_whisper(live=True)
                    ).pack(fill=tk.X, pady=2)
         ttk.Label(ol, style="Hint.TLabel", wraplength=270, justify=tk.LEFT, text=(
             "Chỉ cần mạng ở lần cài đặt đầu tiên. Sau đó app chạy hoàn toàn offline.")).pack(anchor="w", pady=(6, 0))
@@ -321,7 +348,8 @@ class App(tk.Tk):
         rec = hardware.recommend(info)
         self.hw_info = (info, rec)
         self.ui(self._show_hw, hardware.report(info, rec))
-        if not (self.settings.whisper_model and self.settings.llm_model and self.settings.whisper_device):
+        s = self.settings
+        if not all((s.whisper_model, s.llm_model, s.whisper_device, s.live_whisper_model, s.translate_model)):
             self.ui(self.apply_recommendation, False)
         self.check_ollama()
 
@@ -336,6 +364,8 @@ class App(tk.Tk):
         self.var_wm.set(rec.whisper_model)
         self.var_dev.set(rec.whisper_device)
         self.var_llm.set(rec.llm_model)
+        self.var_lwm.set(rec.live_whisper_model)
+        self.var_tm.set(rec.llm_model)
         self.settings.whisper_compute = rec.whisper_compute
         self.save_settings(quiet=not notify)
 
@@ -368,16 +398,17 @@ class App(tk.Tk):
             self.check_ollama()
         self.run_bg(job)
 
-    def download_whisper(self) -> None:
+    def download_whisper(self, live: bool = False) -> None:
         self.save_settings(quiet=True)
         s = self.settings
+        name = s.live_whisper_model if live else s.whisper_model
         self.set_busy(True)
 
         def job():
             from .transcriber import load_model
-            self.report(None, f"Đang tải model {s.whisper_model}... (có thể mất vài phút)")
-            load_model(s.whisper_model, s.whisper_device, s.whisper_compute, self.report)
-            self.report(1.0, f"Model nhận dạng giọng nói {s.whisper_model} đã sẵn sàng (offline).")
+            self.report(None, f"Đang tải model {name}... (có thể mất vài phút)")
+            load_model(name, s.whisper_device, s.whisper_compute, self.report)
+            self.report(1.0, f"Model nhận dạng giọng nói {name} đã sẵn sàng (offline).")
             self.ui(self.set_busy, False)
         self.run_bg(job)
 
@@ -399,6 +430,10 @@ class App(tk.Tk):
         s.language = LANGS.get(self.var_lang.get(), "vi+ja")
         s.output_language = OUT_LANGS.get(self.var_out_lang.get(), "vi")
         s.record_system_audio = self.var_sys.get()
+        s.live_translate = self.var_live.get()
+        s.tts = self.var_tts.get()
+        s.live_whisper_model = self.var_lwm.get().strip()
+        s.translate_model = self.var_tm.get().strip()
         s.save()
         self.refresh_history()
         if not quiet:
@@ -433,7 +468,8 @@ class App(tk.Tk):
             rec = self._get_recorder()
             self.save_settings(quiet=True)
             self.meeting = storage.new_meeting(self.settings.meetings_dir, self.var_title.get())
-            rec.start(mic, self.var_sys.get())
+            tap = self._start_live() if self.var_live.get() else None
+            rec.start(mic, self.var_sys.get(), tap)
         except Exception as e:  # noqa: BLE001
             messagebox.showerror(APP_NAME, f"Không bắt đầu ghi âm được:\n{e}")
             return
@@ -462,6 +498,8 @@ class App(tk.Tk):
         m.audio = "ghi_am.wav"
         self.set_busy(True)
 
+        self._stop_live(m)
+
         def job():
             self.report(None, "Đang lưu file ghi âm...")
             m.duration = self.recorder.stop(m.audio_path)
@@ -470,6 +508,148 @@ class App(tk.Tk):
                 raise RuntimeError("File ghi âm trống. Hãy kiểm tra micro / âm thanh hệ thống.")
             self._process(m)
         self.run_bg(job)
+
+    # ------------------------------------------------------------------ phụ đề dịch trực tiếp
+    def _start_live(self):
+        from .live import LiveSession
+        from .translator import OllamaTranslator
+
+        s = self.settings
+        self.subtitle_win = SubtitleWindow(self, on_close=lambda: setattr(self, "subtitle_win", None))
+        translator = OllamaTranslator(s.translate_model, s.ollama_url, s.hotwords)
+        speaker = None
+        if s.tts:
+            from .tts import Speaker
+            speaker = Speaker()
+
+        def on_line(line):
+            if speaker and line.translation:
+                from .translator import target_for
+                speaker.say(line.translation, target_for(line.lang))
+            self.ui(lambda: self.subtitle_win and self.subtitle_win.update_line(line))
+
+        def on_status(msg):
+            self.ui(lambda: self.subtitle_win and self.subtitle_win.set_status(msg))
+
+        session = LiveSession(self.recorder, None, translator, s.language, on_line, on_status)
+        self.live_session = session
+
+        def load():
+            if not OllamaClient(s.ollama_url).has_model(s.translate_model):
+                on_status(f"Chưa có Ollama/model {s.translate_model}: chỉ hiện lời nói, không dịch.")
+                session.translator = None
+            from .transcriber import load_model
+            key = (s.live_whisper_model, s.whisper_device)
+            if getattr(self, "_live_model_key", None) != key:
+                self._live_model = load_model(s.live_whisper_model, s.whisper_device, s.whisper_compute)
+                self._live_model_key = key
+            session.model = self._live_model
+            session.start()
+            if session.translator is not None:
+                on_status("Đang nghe... (phụ đề hiện sau khi người nói dừng câu)")
+        self.run_bg(load)
+        return session.push
+
+    def _stop_live(self, m: storage.Meeting) -> None:
+        session = getattr(self, "live_session", None)
+        if session is None:
+            return
+        from .live import lines_to_dicts
+        session.stop()
+        m.live = lines_to_dicts(session.lines)
+        self.live_session = None
+
+    def try_translate(self) -> None:
+        self.save_settings(quiet=True)
+        s = self.settings
+        win = tk.Toplevel(self)
+        win.title("Thử dịch Việt ⇄ Nhật")
+        win.geometry("640x380")
+        ttk.Label(win, text="Nhập câu tiếng Việt hoặc tiếng Nhật (giống văn nói trong họp):", padding=8).pack(anchor="w")
+        src = tk.Text(win, height=5, wrap="word", font=("Segoe UI", 11))
+        src.pack(fill=tk.X, padx=8)
+        src.insert("1.0", "Tuần sau anh Tanaka gửi giúp em bản báo giá mới nhé.")
+        out = tk.Text(win, height=6, wrap="word", font=("Segoe UI", 11), background="#f6f8fa")
+        status = ttk.Label(win, text=f"Model: {s.translate_model}", style="Hint.TLabel", padding=(8, 4))
+
+        def run():
+            text = src.get("1.0", tk.END).strip()
+            if not text:
+                return
+            lang = "ja" if any("\u3040" <= ch <= "\u30ff" or "\u4e00" <= ch <= "\u9fff" for ch in text) else "vi"
+            status["text"] = "Đang dịch..."
+
+            def job():
+                from .translator import OllamaTranslator
+                import time as _t
+                t0 = _t.time()
+                try:
+                    res = OllamaTranslator(s.translate_model, s.ollama_url, s.hotwords).translate(text, lang)
+                    msg = f"Model: {s.translate_model} - {_t.time() - t0:.1f} giây"
+                except Exception as e:  # noqa: BLE001
+                    res, msg = "", f"Lỗi: {e}. Hãy kiểm tra Ollama và model đã tải (bước 1, 2)."
+                self.ui(lambda: (out.delete("1.0", tk.END), out.insert("1.0", res), status.configure(text=msg)))
+            self.run_bg(job)
+
+        ttk.Button(win, text="Dịch", command=run).pack(anchor="w", padx=8, pady=6)
+        out.pack(fill=tk.BOTH, expand=True, padx=8)
+        status.pack(anchor="w")
+
+    # ------------------------------------------------------------------ Claude qua claude.ai
+    def send_to_claude(self) -> None:
+        m = self.meeting
+        if not m:
+            messagebox.showinfo(APP_NAME, "Hãy ghi âm hoặc chọn một cuộc họp trước.")
+            return
+        self._collect(m)
+        if not m.segments:
+            messagebox.showinfo(APP_NAME, "Cuộc họp chưa có bản ghi lời nói.")
+            return
+        lang = OUT_LANGS.get(self.var_out_lang.get(), "vi")
+        prompt = claude_bridge.build_prompt(m.segments, lang, self.min_vars["title"].get() or m.title, m.live)
+        self.clipboard_clear()
+        self.clipboard_append(prompt)
+        self.update()
+        webbrowser.open(claude_bridge.CLAUDE_URL)
+        self.status["text"] = "Đã copy. Trong claude.ai bấm Ctrl+V rồi Enter, sau đó bấm 'Dán kết quả từ Claude'."
+
+    def paste_from_claude(self) -> None:
+        m = self.meeting
+        if not m:
+            return
+        win = tk.Toplevel(self)
+        win.title("Dán kết quả từ Claude")
+        win.geometry("720x480")
+        ttk.Label(win, padding=8, text="Dán (Ctrl+V) toàn bộ câu trả lời của Claude vào ô dưới, rồi bấm Áp dụng:"
+                  ).pack(anchor="w")
+        box = tk.Text(win, wrap="word", font=("Consolas", 10))
+        box.pack(fill=tk.BOTH, expand=True, padx=8)
+        try:
+            clip = self.clipboard_get()
+            if '"summary"' in clip:
+                box.insert("1.0", clip)
+        except tk.TclError:
+            pass
+
+        def apply():
+            try:
+                new = claude_bridge.parse_reply(box.get("1.0", tk.END))
+            except ValueError as e:
+                messagebox.showerror(APP_NAME, str(e), parent=win)
+                return
+            self._collect(m)
+            old = m.minutes
+            for k in ("date", "time", "location", "chair", "secretary", "participants"):
+                setattr(new, k, getattr(old, k, "") if old else "")
+            new.title = new.title or (old.title if old else m.title)
+            m.minutes = new
+            m.save()
+            self.show_meeting(m)
+            self.nb.select(self.tab_min)
+            self.status["text"] = "Đã áp dụng ký lục do Claude lập. Kiểm tra lại rồi bấm Xuất file Word."
+            win.destroy()
+
+        ttk.Button(win, text="Áp dụng", style="Big.TButton", command=apply).pack(pady=8)
 
     def import_file(self) -> None:
         if self.busy:
@@ -627,7 +807,7 @@ class App(tk.Tk):
         if not path:
             return
         try:
-            export_docx(path, m.minutes or Minutes(title=m.title), m.segments, lang, self.var_with_tr.get())
+            export_docx(path, m.minutes or Minutes(title=m.title), m.segments, lang, self.var_with_tr.get(), m.live)
         except PermissionError:
             messagebox.showerror(APP_NAME, "Không ghi được file. Có thể file đang mở trong Word, hãy đóng lại.")
             return
@@ -675,6 +855,7 @@ class App(tk.Tk):
             if not messagebox.askyesno(APP_NAME, "Đang ghi âm. Dừng ghi và lưu file trước khi thoát?"):
                 return
             if self.meeting:
+                self._stop_live(self.meeting)
                 self.meeting.audio = "ghi_am.wav"
                 self.meeting.duration = self.recorder.stop(self.meeting.audio_path)
                 self.meeting.save()

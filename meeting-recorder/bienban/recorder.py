@@ -35,8 +35,10 @@ class Device:
 
 
 class _Stream:
-    def __init__(self, pa, dev: Device, t0: float):
+    def __init__(self, pa, dev: Device, t0: float, index: int = 0, tap=None):
         self.dev = dev
+        self.index = index
+        self.tap = tap  # hàm nhận âm thanh trực tiếp cho phụ đề dịch
         self.t0 = t0
         self.chunks: list[tuple[float, np.ndarray]] = []
         self.level = 0.0
@@ -57,8 +59,11 @@ class _Stream:
         if mono.size:
             self.level = float(np.sqrt(np.mean(mono**2)))
         if not self.paused:
+            t = time.monotonic() - self.t0
             with self._lock:
-                self.chunks.append((time.monotonic() - self.t0, mono))
+                self.chunks.append((t, mono))
+            if self.tap is not None:
+                self.tap(self.index, t, mono, self.dev.rate)
         return (None, pyaudio.paContinue)
 
     def stop(self) -> np.ndarray:
@@ -121,13 +126,13 @@ class Recorder:
             return None
 
     # ---- điều khiển ------------------------------------------------------
-    def start(self, mic: Device | None, system_audio: bool) -> None:
+    def start(self, mic: Device | None, system_audio: bool, tap=None) -> None:
         devices = [d for d in (mic, self.default_loopback() if system_audio else None) if d]
         if not devices:
             raise RuntimeError("Không tìm thấy thiết bị ghi âm nào.")
         self.started_at = time.monotonic()
         self._paused_total = 0.0
-        self.streams = [_Stream(self.pa, d, self.started_at) for d in devices]
+        self.streams = [_Stream(self.pa, d, self.started_at, i, tap) for i, d in enumerate(devices)]
 
     def pause(self, paused: bool) -> None:
         for s in self.streams:

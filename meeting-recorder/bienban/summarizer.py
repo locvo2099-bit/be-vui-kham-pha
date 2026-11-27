@@ -18,7 +18,8 @@ from .transcriber import Segment, fmt_time
 ProgressFn = Callable[[float, str], None]
 CHUNK_CHARS = 6000
 
-OUTPUT_LANG = {"vi": "tiếng Việt", "ja": "tiếng Nhật (日本語)"}
+OUTPUT_LANG = {"vi": "tiếng Việt", "ja": "tiếng Nhật (日本語)",
+               "vi+ja": "song ngữ: mỗi chuỗi gồm câu tiếng Việt, xuống dòng, rồi câu tiếng Nhật tương ứng"}
 
 SCHEMA_HINT = """{
   "title": "tiêu đề ngắn gọn của cuộc họp",

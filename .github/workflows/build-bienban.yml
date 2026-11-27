@@ -23,7 +23,7 @@ jobs:
       - name: Run tests
         run: python -m pytest -q tests
       - name: Check audio devices library loads
-        run: python -c "import pyaudiowpatch; print('PyAudioWPatch OK')"
+        run: python -c "import pyaudiowpatch, pyttsx3; print('audio + tts OK')"
       - name: Build exe
         run: pyinstaller --noconfirm BienBan.spec
       - name: Add guide

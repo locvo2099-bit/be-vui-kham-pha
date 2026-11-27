@@ -39,3 +39,15 @@ def test_txt(tmp_path):
     p = str(tmp_path / "t.txt")
     export_txt(p, [Segment(0, 2, "Chào")])
     assert open(p, encoding="utf-8-sig").read() == "[00:00:00 - 00:00:02] Chào\n"
+
+
+def test_docx_bilingual_with_live(tmp_path):
+    p = str(tmp_path / "c.docx")
+    live = [{"t": 5, "lang": "ja", "text": "了解です", "translation": "Đã hiểu"}]
+    export_docx(p, _m(), [Segment(0, 3, "Xin chào")], lang="vi+ja", live=live)
+    d = Document(p)
+    text = "\n".join(par.text for par in d.paragraphs)
+    assert "KÝ LỤC CUỘC HỌP / 議事録" in text and "PHỤ ĐỀ DỊCH TRỰC TIẾP / 付録" in text
+    cells = [c.text for t in d.tables for r in t.rows for c in r.cells]
+    assert "了解です" in cells and "Đã hiểu" in cells
+    assert "qwen2.5:7b" in d.sections[0].footer.paragraphs[0].text

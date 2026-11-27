@@ -32,7 +32,7 @@ MODELS_DIR = os.path.join(_localdata(), "models")
 class Settings:
     meetings_dir: str = _documents()
     language: str = "vi+ja"          # "vi" | "ja" | "vi+ja"
-    output_language: str = "vi"      # ngôn ngữ ký lục: "vi" | "ja"
+    output_language: str = "vi"      # ngôn ngữ ký lục: "vi" | "ja" | "vi+ja" (song ngữ)
     whisper_model: str = ""          # rỗng = tự chọn theo cấu hình máy
     whisper_device: str = ""
     whisper_compute: str = ""
@@ -40,6 +40,10 @@ class Settings:
     ollama_url: str = "http://127.0.0.1:11434"
     use_llm: bool = True
     record_system_audio: bool = True
+    live_translate: bool = False     # phụ đề dịch trực tiếp khi ghi âm
+    live_whisper_model: str = ""     # model nhận dạng nhanh cho phụ đề
+    translate_model: str = ""        # model dịch (Ollama)
+    tts: bool = False                # đọc to bản dịch
     hotwords: str = ""               # tên riêng / thuật ngữ hay dùng, giúp nhận dạng đúng hơn
 
     @classmethod
@@ -59,7 +63,8 @@ class Settings:
 
     def fill_defaults(self) -> None:
         """Điền các giá trị trống bằng đề xuất theo phần cứng."""
-        if self.whisper_model and self.llm_model and self.whisper_device:
+        if all((self.whisper_model, self.llm_model, self.whisper_device, self.live_whisper_model,
+                self.translate_model)):
             return
         from . import hardware
 
@@ -68,3 +73,5 @@ class Settings:
         self.whisper_device = self.whisper_device or rec.whisper_device
         self.whisper_compute = self.whisper_compute or rec.whisper_compute
         self.llm_model = self.llm_model or rec.llm_model
+        self.live_whisper_model = self.live_whisper_model or rec.live_whisper_model
+        self.translate_model = self.translate_model or rec.llm_model

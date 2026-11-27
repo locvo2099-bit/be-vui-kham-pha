@@ -26,6 +26,7 @@ class Meeting:
     duration: float = 0.0
     segments: list[Segment] = field(default_factory=list)
     minutes: Minutes | None = None
+    live: list[dict] = field(default_factory=list)  # phụ đề dịch trực tiếp
 
     @property
     def json_path(self) -> str:
@@ -37,6 +38,7 @@ class Meeting:
             "title": self.title, "created": self.created, "audio": self.audio, "duration": self.duration,
             "segments": segments_to_dicts(self.segments),
             "minutes": self.minutes.to_dict() if self.minutes else None,
+            "live": self.live,
         }
         tmp = self.json_path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
@@ -49,7 +51,7 @@ class Meeting:
             d = json.load(fh)
         return cls(folder, d.get("title", ""), d.get("created", ""), d.get("audio", ""),
                    d.get("duration", 0.0), segments_from_dicts(d.get("segments", [])),
-                   Minutes.from_dict(d["minutes"]) if d.get("minutes") else None)
+                   Minutes.from_dict(d["minutes"]) if d.get("minutes") else None, d.get("live", []))
 
     @property
     def audio_path(self) -> str:

@@ -10,7 +10,8 @@ a = Analysis(
     pathex=["."],
     binaries=binaries,
     datas=datas,
-    hiddenimports=["pyaudiowpatch", "bienban.recorder", "bienban.exporter"],
+    hiddenimports=["pyaudiowpatch", "bienban.recorder", "bienban.exporter", "bienban.live", "bienban.tts",
+                   "bienban.translator", "pyttsx3", "pyttsx3.drivers", "pyttsx3.drivers.sapi5", "comtypes"],
     excludes=["torch", "tensorflow", "matplotlib", "IPython", "pytest"],
 )
 pyz = PYZ(a.pure)
