@@ -6,17 +6,27 @@ import os
 from dataclasses import asdict, dataclass, fields
 
 
+# Đặt biến môi trường BIENBAN_HOME (vd. D:\\BienBan) để lưu cấu hình, model và cuộc họp trên ổ khác.
+HOME = os.environ.get("BIENBAN_HOME", "").strip()
+
+
 def _appdata() -> str:
+    if HOME:
+        return HOME
     base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
     return os.path.join(base, "BienBan")
 
 
 def _localdata() -> str:
+    if HOME:
+        return HOME
     base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".local", "share")
     return os.path.join(base, "BienBan")
 
 
 def _documents() -> str:
+    if HOME:
+        return os.path.join(HOME, "CuocHop")
     home = os.path.expanduser("~")
     for name in ("Documents", "Tài liệu"):
         if os.path.isdir(os.path.join(home, name)):

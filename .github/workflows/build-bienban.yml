@@ -24,10 +24,24 @@ jobs:
         run: python -m pytest -q tests
       - name: Check audio devices library loads
         run: python -c "import pyaudiowpatch, pyttsx3; print('audio + tts OK')"
+      - name: Check installer script syntax
+        shell: pwsh
+        run: |
+          $e = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD/installer/CaiDat_O_D.ps1", [ref]$null, [ref]$e) | Out-Null
+          if ($e) { $e; exit 1 }
       - name: Build exe
         run: pyinstaller --noconfirm BienBan.spec
+      - name: Test packaged exe setup mode (downloads speech models on Windows)
+        shell: pwsh
+        run: |
+          $env:BIENBAN_HOME = "$env:RUNNER_TEMP\BienBanTest"
+          $p = Start-Process dist/BienBan/BienBan.exe -ArgumentList "--setup" -Wait -PassThru
+          Get-Content "$env:BIENBAN_HOME\cai_dat.log" -Encoding UTF8
+          Get-Content "$env:BIENBAN_HOME\ollama_models.txt"
+          if ($p.ExitCode -ne 0) { exit 1 }
       - name: Add guide
-        run: Copy-Item HUONG_DAN.md dist/BienBan/
+        run: Copy-Item HUONG_DAN.md, installer/CaiDat_O_D.bat, installer/CaiDat_O_D.ps1 dist/BienBan/
       - uses: actions/upload-artifact@v4
         with:
           name: BienBan-Windows

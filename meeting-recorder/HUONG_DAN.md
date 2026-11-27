@@ -18,7 +18,19 @@ dịch trực tiếp Việt ⇄ Nhật**, rồi tóm tắt thành **ký lục cu
   Ký lục xuất được bằng tiếng Việt, 日本語, hoặc **song ngữ**, kèm phụ lục phụ đề dịch trực tiếp.
 - **Tự kiểm tra cấu hình máy** (RAM, GPU) và chọn model phù hợp.
 
-## Cài đặt (làm 1 lần, cần mạng)
+## Cài đặt tự động lên ổ D (khuyên dùng)
+1. Tải **BienBan-Windows** (mục Artifacts trong GitHub Actions), giải nén ra một thư mục bất kỳ.
+2. Bấm đúp **`CaiDat_O_D.bat`** và chờ (cần mạng, khoảng 10 GB, mất 15-40 phút tuỳ tốc độ mạng).
+   File này tự làm hết:
+   - Chép app vào `D:\BienBan\App`.
+   - Tải và cài Ollama vào `D:\BienBan\Ollama`; model AI lưu ở `D:\BienBan\ollama-models`.
+   - Kiểm tra cấu hình máy, tải model nhận dạng giọng nói và model phụ đề vào `D:\BienBan\models`.
+   - Tải model AI dịch và tóm tắt (qwen2.5).
+   - Tạo biểu tượng BienBan trên Desktop. Cuộc họp được lưu ở `D:\BienBan\CuocHop`.
+3. Nếu mạng bị ngắt giữa chừng, chạy lại file, phần đã tải xong sẽ không phải tải lại.
+4. Muốn cài lên ổ khác: mở PowerShell trong thư mục đó và chạy `.\CaiDat_O_D.ps1 -Drive E:`.
+
+## Cài đặt thủ công (làm 1 lần, cần mạng)
 1. Tải thư mục `BienBan` (file zip `BienBan-Windows` trong mục Actions của GitHub), giải nén rồi chạy `BienBan.exe`.
 2. Vào tab **Kiểm tra máy & Cài đặt** để xem máy được đánh giá Mạnh, Khá hay Yếu và model được đề xuất.
 3. Bấm **1. Tải & cài Ollama**, cài xong thì mở lại app.
