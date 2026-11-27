@@ -1,0 +1,6 @@
+faster-whisper>=1.1.0
+numpy>=1.26
+requests>=2.31
+python-docx>=1.1
+psutil>=5.9
+PyAudioWPatch>=0.2.12; sys_platform == "win32"

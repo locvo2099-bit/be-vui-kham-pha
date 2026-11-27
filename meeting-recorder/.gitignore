@@ -1,0 +1,7 @@
+__pycache__/
+.venv/
+build/
+dist/
+*.pyc
+.pytest_cache/
+BienBan-source.zip
