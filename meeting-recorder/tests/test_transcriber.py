@@ -9,7 +9,7 @@ CALLS = []
 
 
 class FakeModel:
-    def __init__(self, name, device, compute_type, download_root, local_files_only=False):
+    def __init__(self, name, device, compute_type, download_root, local_files_only=False, **kw):
         if device == "cuda":
             raise RuntimeError("cudnn64_9.dll not found")
         self.device = device

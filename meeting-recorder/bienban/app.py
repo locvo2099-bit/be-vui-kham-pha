@@ -279,7 +279,7 @@ class App(tk.Tk):
         self.lbl_ollama.pack(anchor="w")
         ttk.Button(ol, text="1. Tải & cài Ollama (ollama.com)",
                    command=lambda: webbrowser.open("https://ollama.com/download/windows")).pack(fill=tk.X, pady=(8, 2))
-        ttk.Button(ol, text="2. Tải model AI đã chọn", command=self.pull_llm).pack(fill=tk.X, pady=2)
+        ttk.Button(ol, text="2. Tải model AI đã chọn (tóm tắt + dịch)", command=self.pull_llm).pack(fill=tk.X, pady=2)
         ttk.Button(ol, text="3. Tải model nhận dạng giọng nói", command=self.download_whisper
                    ).pack(fill=tk.X, pady=2)
         ttk.Button(ol, text="4. Tải model phụ đề trực tiếp", command=lambda: self.download_whisper(live=True)
@@ -395,7 +395,7 @@ class App(tk.Tk):
 
     def pull_llm(self) -> None:
         self.save_settings(quiet=True)
-        model = self.settings.llm_model
+        models = list(dict.fromkeys([self.settings.llm_model, self.settings.translate_model]))
         client = OllamaClient(self.settings.ollama_url)
         if not client.available():
             messagebox.showwarning(APP_NAME, "Ollama chưa chạy. Hãy cài Ollama (bước 1) rồi mở lại app.")
@@ -403,8 +403,10 @@ class App(tk.Tk):
         self.set_busy(True)
 
         def job():
-            client.pull(model, self.report)
-            self.report(1.0, f"Đã tải xong model {model}")
+            for model in models:
+                if not client.has_model(model):
+                    client.pull(model, self.report)
+            self.report(1.0, f"Đã tải xong: {', '.join(models)}")
             self.ui(self.set_busy, False)
             self.check_ollama()
         self.run_bg(job)
@@ -546,7 +548,10 @@ class App(tk.Tk):
             self.ui(lambda: (self.subtitle_win and self.subtitle_win.set_status(msg),
                              self.lbl_live.configure(text=msg)))
 
-        session = LiveSession(self.recorder, None, translator, s.language, on_line, on_status)
+        import os as _os
+        from .config import CONFIG_PATH
+        session = LiveSession(self.recorder, None, translator, s.language, on_line, on_status,
+                              log_path=_os.path.join(_os.path.dirname(CONFIG_PATH), "phu_de.log"))
         self.live_session = session
 
         def load():

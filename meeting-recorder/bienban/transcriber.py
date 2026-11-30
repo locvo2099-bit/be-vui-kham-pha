@@ -43,6 +43,15 @@ INITIAL_PROMPTS = {
 }
 
 
+def _threads() -> int:
+    """Dùng hết số nhân CPU thật (mặc định của thư viện chỉ dùng 4 luồng)."""
+    try:
+        import psutil
+        return max(1, psutil.cpu_count(logical=False) or 4)
+    except Exception:  # noqa: BLE001
+        return 4
+
+
 def load_model(name: str, device: str, compute: str, progress: ProgressFn | None = None):
     from faster_whisper import WhisperModel
 
@@ -51,11 +60,12 @@ def load_model(name: str, device: str, compute: str, progress: ProgressFn | None
     def _load(dev: str, comp: str):
         try:
             return WhisperModel(name, device=dev, compute_type=comp, download_root=MODELS_DIR,
-                                local_files_only=True)
+                                local_files_only=True, cpu_threads=_threads())
         except Exception:  # noqa: BLE001 - chưa có model trong máy -> tải (cần mạng lần đầu)
             if progress:
                 progress(0.0, f"Đang tải model nhận dạng giọng nói '{name}' (chỉ lần đầu, cần mạng)...")
-            return WhisperModel(name, device=dev, compute_type=comp, download_root=MODELS_DIR)
+            return WhisperModel(name, device=dev, compute_type=comp, download_root=MODELS_DIR,
+                                cpu_threads=_threads())
 
     try:
         return _load(device, compute)

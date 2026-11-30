@@ -41,8 +41,8 @@ def is_hallucination(text: str) -> bool:
 class UtteranceSegmenter:
     """Tách câu theo năng lượng âm thanh: kết thúc câu khi im lặng đủ lâu hoặc câu quá dài."""
 
-    def __init__(self, sr: int = SR, frame_s: float = 0.03, end_silence_s: float = 0.6,
-                 max_len_s: float = 10.0, min_speech_s: float = 0.4, preroll_s: float = 0.3):
+    def __init__(self, sr: int = SR, frame_s: float = 0.03, end_silence_s: float = 0.5,
+                 max_len_s: float = 7.0, min_speech_s: float = 0.4, preroll_s: float = 0.3):
         self.sr = sr
         self.frame = int(sr * frame_s)
         self.end_frames = int(end_silence_s / frame_s)
@@ -62,8 +62,10 @@ class UtteranceSegmenter:
         while self._buf.size >= self.frame:
             f, self._buf = self._buf[: self.frame], self._buf[self.frame:]
             rms = float(np.sqrt(np.mean(f * f)))
+            self.level = 0.9 * getattr(self, "level", 0.0) + 0.1 * rms
             # ngưỡng tự thích nghi theo tiếng ồn nền, để micro nhỏ vẫn tách được câu
-            is_speech = rms > max(0.0015, self.floor * 3)
+            self.threshold = max(0.0015, self.floor * 3)
+            is_speech = rms > self.threshold
             if not self._cur:
                 if is_speech:
                     self._cur = self._pre + [f]
@@ -102,7 +104,7 @@ class LiveSession:
     """Chạy 2 luồng: nhận dạng (Whisper) và dịch (Ollama), kết quả đẩy qua on_line()."""
 
     def __init__(self, recorder, model, translator, language: str, on_line: Callable[[LiveLine], None],
-                 on_status: Callable[[str], None] | None = None):
+                 on_status: Callable[[str], None] | None = None, log_path: str = ""):
         self.rec = recorder
         self.model = model
         self.translator = translator
@@ -114,6 +116,8 @@ class LiveSession:
         self._tq: queue.Queue = queue.Queue()
         self._stop = threading.Event()
         self._pending: dict[int, list[tuple[float, np.ndarray]]] = {}
+        self.log_path = log_path
+        self.stats = {"audio_s": 0.0, "utt": 0, "ok": 0, "skip": 0, "err": 0, "asr_s": 0.0, "tr_s": 0.0}
 
     # gọi từ luồng âm thanh
     def push(self, source: int, t_end: float, mono: np.ndarray, rate: int) -> None:
@@ -142,21 +146,53 @@ class LiveSession:
             mixed[: win.size] += win / peak * 0.5 if peak > 0.05 else win
         return mixed
 
+    def _log(self, msg: str) -> None:
+        if self.log_path:
+            try:
+                with open(self.log_path, "a", encoding="utf-8") as fh:
+                    fh.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
+            except OSError:
+                pass
+
     def _asr_loop(self) -> None:
         seg = UtteranceSegmenter()
         last = 0.0
+        last_beat = 0.0
+        self._log("bắt đầu nghe")
         while not self._stop.is_set():
             time.sleep(0.4)
-            now = self.rec.elapsed() - 0.25
-            if now <= last:
-                continue
-            for utt in seg.feed(self._collect(last, now)):
-                start_t = max(0.0, now - utt.size / SR)
-                try:
-                    self._recognize(utt, start_t)
-                except Exception as e:  # noqa: BLE001
-                    self.on_status(f"Lỗi nhận dạng trực tiếp: {e}")
-            last = now
+            try:
+                now = self.rec.elapsed() - 0.25
+                if now <= last:
+                    continue
+                window = self._collect(last, now)
+                self.stats["audio_s"] += window.size / SR
+                for utt in seg.feed(window):
+                    self.stats["utt"] += 1
+                    start_t = max(0.0, now - utt.size / SR)
+                    t0 = time.time()
+                    try:
+                        self._recognize(utt, start_t)
+                    except Exception as e:  # noqa: BLE001
+                        self.stats["err"] += 1
+                        self._log(f"lỗi nhận dạng: {e!r}")
+                        self.on_status(f"Lỗi nhận dạng trực tiếp: {e}")
+                    self.stats["asr_s"] = time.time() - t0
+                    self._log(f"câu {self.stats['utt']}: {utt.size / SR:.1f}s, nhận dạng {self.stats['asr_s']:.1f}s")
+                last = now
+                if time.time() - last_beat > 2:
+                    last_beat = time.time()
+                    st = self.stats
+                    self.on_status(
+                        f"Đang nghe • âm lượng {getattr(seg, 'level', 0):.4f} / ngưỡng "
+                        f"{getattr(seg, 'threshold', 0):.4f} • đã nghe {st['audio_s']:.0f}s • tách {st['utt']} câu"
+                        f" • ra chữ {st['ok']} • bỏ {st['skip']} • lỗi {st['err']}"
+                        f" • nhận dạng {st['asr_s']:.1f}s/câu • dịch {st['tr_s']:.1f}s/câu")
+            except Exception as e:  # noqa: BLE001 - không để luồng chết im lặng
+                self.stats["err"] += 1
+                self._log(f"lỗi vòng nghe: {e!r}")
+                self.on_status(f"Lỗi phụ đề: {e}")
+                last = self.rec.elapsed() - 0.25
 
     def _recognize(self, utt: np.ndarray, t: float) -> None:
         peak = float(np.max(np.abs(utt))) if utt.size else 0.0
@@ -167,11 +203,18 @@ class LiveSession:
             _, _, probs = self.model.detect_language(utt)
             p = dict(probs)
             lang = "ja" if p.get("ja", 0) > p.get("vi", 0) else "vi"
-        segs, _ = self.model.transcribe(utt, language=lang, beam_size=2, vad_filter=False,
+        t_asr = time.time()
+        segs, _ = self.model.transcribe(utt, language=lang, beam_size=1, vad_filter=False,
                                         condition_on_previous_text=False, without_timestamps=True)
+        segs = list(segs)
         text = " ".join(s.text.strip() for s in segs if s.no_speech_prob < 0.6).strip()
         if not text or is_hallucination(text):
+            self.stats["skip"] += 1
+            raw = " | ".join(f"{s.text.strip()} (no_speech={s.no_speech_prob:.2f})" for s in segs)
+            self._log(f"bỏ qua [{lang}]: {raw or '(rỗng)'}")
             return
+        self.stats["ok"] += 1
+        self._log(f"[{lang}] ({time.time() - t_asr:.1f}s) {text}")
         line = LiveLine(round(t, 1), lang, text)
         self.lines.append(line)
         self.on_line(line)
@@ -189,9 +232,13 @@ class LiveSession:
                 continue
             ctx = [x.text for x in self.lines if x is not line][-3:]
             try:
+                t0 = time.time()
                 line.translation = self.translator.translate(line.text, line.lang, ctx)
+                self.stats["tr_s"] = time.time() - t0
+                self._log(f"dịch {self.stats['tr_s']:.1f}s: {line.translation}")
             except Exception as e:  # noqa: BLE001
                 line.translation = ""
+                self._log(f"lỗi dịch: {e!r}")
                 self.on_status(f"Không dịch được (Ollama): {e}")
             line.pending = False
             self.on_line(line)
