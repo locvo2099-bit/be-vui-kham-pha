@@ -62,7 +62,8 @@ class UtteranceSegmenter:
         while self._buf.size >= self.frame:
             f, self._buf = self._buf[: self.frame], self._buf[self.frame:]
             rms = float(np.sqrt(np.mean(f * f)))
-            is_speech = rms > max(0.006, self.floor * 3)
+            # ngưỡng tự thích nghi theo tiếng ồn nền, để micro nhỏ vẫn tách được câu
+            is_speech = rms > max(0.0015, self.floor * 3)
             if not self._cur:
                 if is_speech:
                     self._cur = self._pre + [f]
@@ -158,6 +159,9 @@ class LiveSession:
             last = now
 
     def _recognize(self, utt: np.ndarray, t: float) -> None:
+        peak = float(np.max(np.abs(utt))) if utt.size else 0.0
+        if 0 < peak < 0.5:  # micro nhỏ: khuếch đại cho Whisper nghe rõ hơn
+            utt = utt / peak * 0.8
         lang = self.language
         if lang == "vi+ja":
             _, _, probs = self.model.detect_language(utt)

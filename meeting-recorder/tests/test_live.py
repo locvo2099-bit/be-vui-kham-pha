@@ -135,3 +135,14 @@ def test_live_session_end_to_end():
     assert done.wait(5)
     s.stop()
     assert got[0] == ("見積もりを送ります", "") and got[-1] == ("見積もりを送ります", "Tôi sẽ gửi báo giá")
+
+
+def test_segmenter_quiet_microphone():
+    rng = np.random.default_rng(1)
+    noise = lambda sec: rng.normal(0, 0.0004, int(sec * SR)).astype(np.float32)  # noqa: E731
+    sig = np.concatenate([noise(2), tone(1.5, amp=0.006), noise(1.2)])
+    seg = live.UtteranceSegmenter()
+    outs = []
+    for i in range(0, sig.size, 6400):
+        outs += seg.feed(sig[i:i + 6400])
+    assert len(outs) == 1

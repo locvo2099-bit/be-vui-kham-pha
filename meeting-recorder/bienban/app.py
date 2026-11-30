@@ -163,6 +163,17 @@ class App(tk.Tk):
             "Mẹo: đặt laptop giữa bàn họp, mở âm lượng loa vừa phải khi họp online.\n"
             "Mọi xử lý (chuyển giọng nói, tóm tắt) đều chạy trên máy này, không gửi dữ liệu ra ngoài."
         )).grid(row=17, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        lf = ttk.LabelFrame(f, text="Phụ đề trực tiếp", padding=6)
+        lf.grid(row=18, column=0, columnspan=4, sticky="nsew", pady=(10, 0))
+        self.lbl_live = ttk.Label(lf, text="Tick 'Bật phụ đề dịch trực tiếp' rồi bấm Bắt đầu ghi âm.",
+                                  style="Hint.TLabel")
+        self.lbl_live.pack(anchor="w")
+        self.txt_live = tk.Text(lf, height=8, wrap="word", font=("Segoe UI", 11), relief=tk.FLAT,
+                                background="#f6f8fa", state=tk.DISABLED)
+        self.txt_live.tag_configure("src", foreground="#57606a")
+        self.txt_live.tag_configure("tr", font=("Segoe UI Semibold", 12), spacing3=6)
+        self.txt_live.pack(fill=tk.BOTH, expand=True)
+        f.rowconfigure(18, weight=1)
         f.columnconfigure(2, weight=1)
         self.load_devices()
 
@@ -330,8 +341,8 @@ class App(tk.Tk):
         if self.recorder and self.recorder.streams:
             self.lbl_timer["text"] = fmt_time(self.recorder.elapsed())
             lv = self.recorder.levels()
-            self.lvl_mic["value"] = min(1.0, lv.get("Micro", 0) * 8)
-            self.lvl_sys["value"] = min(1.0, lv.get("Hệ thống", 0) * 8)
+            self.lvl_mic["value"] = min(1.0, (lv.get("Micro", 0) * 10) ** 0.5)
+            self.lvl_sys["value"] = min(1.0, (lv.get("Hệ thống", 0) * 10) ** 0.5)
         self.after(100, self._poll)
 
     def set_busy(self, busy: bool) -> None:
@@ -516,6 +527,8 @@ class App(tk.Tk):
 
         s = self.settings
         self.subtitle_win = SubtitleWindow(self, on_close=lambda: setattr(self, "subtitle_win", None))
+        self.subtitle_win.lift()
+        self.lbl_live["text"] = "Đang khởi động phụ đề..."
         translator = OllamaTranslator(s.translate_model, s.ollama_url, s.hotwords)
         speaker = None
         if s.tts:
@@ -526,11 +539,12 @@ class App(tk.Tk):
             if speaker and line.translation:
                 from .translator import target_for
                 speaker.say(line.translation, target_for(line.lang))
-            self.ui(lambda: self.subtitle_win and self.subtitle_win.update_line(line))
+            self.ui(lambda: (self.subtitle_win and self.subtitle_win.update_line(line), self._show_live_lines()))
 
         def on_status(msg):
             self.report(None, "Phụ đề: " + msg)
-            self.ui(lambda: self.subtitle_win and self.subtitle_win.set_status(msg))
+            self.ui(lambda: (self.subtitle_win and self.subtitle_win.set_status(msg),
+                             self.lbl_live.configure(text=msg)))
 
         session = LiveSession(self.recorder, None, translator, s.language, on_line, on_status)
         self.live_session = session
@@ -557,6 +571,22 @@ class App(tk.Tk):
                 on_status(f"Lỗi nạp model phụ đề: {e}")
         self.run_bg(load)
         return session.push
+
+    def _show_live_lines(self) -> None:
+        session = getattr(self, "live_session", None)
+        if session is None:
+            return
+        t = self.txt_live
+        t.configure(state=tk.NORMAL)
+        t.delete("1.0", tk.END)
+        for x in session.lines[-30:]:
+            t.insert(tk.END, f"[{fmt_time(x.t)}] [{x.lang.upper()}] {x.text}\n", "src")
+            if x.translation:
+                t.insert(tk.END, f"    → {x.translation}\n", "tr")
+            elif x.pending:
+                t.insert(tk.END, "    → đang dịch...\n", "src")
+        t.configure(state=tk.DISABLED)
+        t.see(tk.END)
 
     def _stop_live(self, m: storage.Meeting) -> None:
         session = getattr(self, "live_session", None)
