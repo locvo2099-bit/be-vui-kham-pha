@@ -130,7 +130,7 @@ class App(tk.Tk):
         live = ttk.Frame(f)
         live.grid(row=4, column=1, columnspan=3, sticky="w", pady=4)
         self.var_live = tk.BooleanVar(value=self.settings.live_translate)
-        ttk.Checkbutton(live, text="Bật phụ đề dịch trực tiếp Việt ⇄ Nhật", variable=self.var_live
+        ttk.Checkbutton(live, text="Bật phụ đề dịch trực tiếp Việt - Nhật", variable=self.var_live
                         ).pack(side=tk.LEFT)
         self.var_tts = tk.BooleanVar(value=self.settings.tts)
         ttk.Checkbutton(live, text="Đọc to bản dịch (nên đeo tai nghe)", variable=self.var_tts
@@ -529,24 +529,32 @@ class App(tk.Tk):
             self.ui(lambda: self.subtitle_win and self.subtitle_win.update_line(line))
 
         def on_status(msg):
+            self.report(None, "Phụ đề: " + msg)
             self.ui(lambda: self.subtitle_win and self.subtitle_win.set_status(msg))
 
         session = LiveSession(self.recorder, None, translator, s.language, on_line, on_status)
         self.live_session = session
 
         def load():
-            if not OllamaClient(s.ollama_url).has_model(s.translate_model):
-                on_status(f"Chưa có Ollama/model {s.translate_model}: chỉ hiện lời nói, không dịch.")
-                session.translator = None
-            from .transcriber import load_model
-            key = (s.live_whisper_model, s.whisper_device)
-            if getattr(self, "_live_model_key", None) != key:
-                self._live_model = load_model(s.live_whisper_model, s.whisper_device, s.whisper_compute)
-                self._live_model_key = key
-            session.model = self._live_model
-            session.start()
-            if session.translator is not None:
-                on_status("Đang nghe... (phụ đề hiện sau khi người nói dừng câu)")
+            try:
+                from .transcriber import load_model
+                key = (s.live_whisper_model, s.whisper_device)
+                if getattr(self, "_live_model_key", None) != key:
+                    on_status(f"Đang nạp model nhận dạng '{s.live_whisper_model}'... (lần đầu sẽ tự tải "
+                              "khoảng 0.5 GB, cần mạng, có thể mất vài phút)")
+                    self._live_model = load_model(s.live_whisper_model, s.whisper_device, s.whisper_compute,
+                                                  lambda f, m: on_status(m))
+                    self._live_model_key = key
+                session.model = self._live_model
+                if not OllamaClient(s.ollama_url).has_model(s.translate_model):
+                    session.translator = None
+                    on_status(f"Đang nghe - CHƯA DỊCH được: chưa có Ollama hoặc model {s.translate_model} "
+                              "(chạy lại CaiDat_O_D.bat)")
+                else:
+                    on_status("Đang nghe... (phụ đề hiện 1-5 giây sau khi người nói dừng câu)")
+                session.start()
+            except Exception as e:  # noqa: BLE001
+                on_status(f"Lỗi nạp model phụ đề: {e}")
         self.run_bg(load)
         return session.push
 
@@ -563,7 +571,7 @@ class App(tk.Tk):
         self.save_settings(quiet=True)
         s = self.settings
         win = tk.Toplevel(self)
-        win.title("Thử dịch Việt ⇄ Nhật")
+        win.title("Thử dịch Việt - Nhật")
         win.geometry("640x380")
         ttk.Label(win, text="Nhập câu tiếng Việt hoặc tiếng Nhật (giống văn nói trong họp):", padding=8).pack(anchor="w")
         src = tk.Text(win, height=5, wrap="word", font=("Segoe UI", 11))
