@@ -5,13 +5,14 @@ khác trong Zoom / Teams / Google Meet. Trên hệ điều hành khác chỉ ghi
 """
 from __future__ import annotations
 
-import threading
+import os
 import time
 from dataclasses import dataclass
 
 import numpy as np
 
 from . import audio
+from .rawaudio import RawWriter, cleanup, finalize
 
 try:
     import pyaudiowpatch as pyaudio  # type: ignore
@@ -35,15 +36,15 @@ class Device:
 
 
 class _Stream:
-    def __init__(self, pa, dev: Device, t0: float, index: int = 0, tap=None):
+    def __init__(self, pa, dev: Device, t0: float, index: int = 0, tap=None, raw_path: str = ""):
         self.dev = dev
         self.index = index
         self.tap = tap  # hàm nhận âm thanh trực tiếp cho phụ đề dịch
         self.t0 = t0
-        self.chunks: list[tuple[float, np.ndarray]] = []
         self.level = 0.0
         self.paused = False
-        self._lock = threading.Lock()
+        self.raw_path = raw_path
+        self.writer = RawWriter(raw_path, dev.rate, dev.loopback)
         self.stream = pa.open(
             format=pyaudio.paInt16,
             channels=dev.channels,
@@ -60,21 +61,17 @@ class _Stream:
             self.level = float(np.sqrt(np.mean(mono**2)))
         if not self.paused:
             t = time.monotonic() - self.t0
-            with self._lock:
-                self.chunks.append((t, mono))
+            self.writer.write(t, mono)
             if self.tap is not None:
                 self.tap(self.index, t, mono, self.dev.rate)
         return (None, pyaudio.paContinue)
 
-    def stop(self) -> np.ndarray:
-        self.stream.stop_stream()
-        self.stream.close()
-        with self._lock:
-            if self.dev.loopback:
-                data = audio.place_chunks(self.chunks, self.dev.rate)
-            else:
-                data = np.concatenate([c for _, c in self.chunks]) if self.chunks else np.zeros(0, np.float32)
-        return audio.resample(data, self.dev.rate)
+    def stop(self) -> None:
+        try:
+            self.stream.stop_stream()
+            self.stream.close()
+        finally:
+            self.writer.close()
 
 
 class Recorder:
@@ -126,13 +123,21 @@ class Recorder:
             return None
 
     # ---- điều khiển ------------------------------------------------------
-    def start(self, mic: Device | None, system_audio: bool, tap=None) -> None:
+    def start(self, mic: Device | None, system_audio: bool, tap=None, raw_dir: str = ".") -> None:
         devices = [d for d in (mic, self.default_loopback() if system_audio else None) if d]
         if not devices:
             raise RuntimeError("Không tìm thấy thiết bị ghi âm nào.")
         self.started_at = time.monotonic()
         self._paused_total = 0.0
-        self.streams = [_Stream(self.pa, d, self.started_at, i, tap) for i, d in enumerate(devices)]
+        os.makedirs(raw_dir, exist_ok=True)
+        self.streams = []
+        try:
+            for i, d in enumerate(devices):
+                self.streams.append(_Stream(self.pa, d, self.started_at, i, tap,
+                                            os.path.join(raw_dir, f"raw_{i}.pcm")))
+        except Exception:
+            self.abort()
+            raise
 
     def pause(self, paused: bool) -> None:
         for s in self.streams:
@@ -156,11 +161,25 @@ class Recorder:
         return {("Hệ thống" if s.dev.loopback else "Micro"): s.level for s in self.streams}
 
     def stop(self, wav_path: str) -> float:
-        tracks = [s.stop() for s in self.streams]
-        self.streams = []
-        mixed = audio.mix(tracks)
-        audio.write_wav(wav_path, mixed)
-        return mixed.size / audio.TARGET_SR
+        """Dừng ghi và ghép file. File thô chỉ bị xoá khi đã ghép thành công."""
+        streams, self.streams = self.streams, []
+        for st in streams:
+            try:
+                st.stop()
+            except Exception:  # noqa: BLE001 - vẫn cố lưu những gì đã ghi
+                pass
+        raws = [st.raw_path for st in streams]
+        duration = finalize(raws, wav_path)
+        cleanup(raws)
+        return duration
+
+    def abort(self) -> None:
+        streams, self.streams = self.streams, []
+        for st in streams:
+            try:
+                st.stop()
+            except Exception:  # noqa: BLE001
+                pass
 
     def close(self) -> None:
         self.pa.terminate()

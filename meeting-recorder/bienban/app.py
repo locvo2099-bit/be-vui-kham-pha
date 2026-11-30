@@ -482,7 +482,7 @@ class App(tk.Tk):
             self.save_settings(quiet=True)
             self.meeting = storage.new_meeting(self.settings.meetings_dir, self.var_title.get())
             tap = self._start_live() if self.var_live.get() else None
-            rec.start(mic, self.var_sys.get(), tap)
+            rec.start(mic, self.var_sys.get(), tap, raw_dir=self.meeting.folder)
         except Exception as e:  # noqa: BLE001
             messagebox.showerror(APP_NAME, f"Không bắt đầu ghi âm được:\n{e}")
             return
@@ -514,7 +514,7 @@ class App(tk.Tk):
         self._stop_live(m)
 
         def job():
-            self.report(None, "Đang lưu file ghi âm...")
+            self.report(None, "Đang ghép và lưu file ghi âm... (họp dài có thể mất 1-2 phút)")
             m.duration = self.recorder.stop(m.audio_path)
             m.save()
             if m.duration < 1:
@@ -768,6 +768,18 @@ class App(tk.Tk):
         result.title = result.title or m.title
         return result
 
+    def recover_recording(self, m: storage.Meeting) -> None:
+        self.set_busy(True)
+
+        def job():
+            from .rawaudio import recover
+            self.report(None, "Đang khôi phục file ghi âm...")
+            m.audio = "ghi_am.wav"
+            m.duration = recover(m.folder, m.audio_path)
+            m.save()
+            self._process(m)
+        self.run_bg(job)
+
     def retranscribe(self) -> None:
         m = self.meeting
         if not m or not m.audio_path or not os.path.exists(m.audio_path) or self.busy:
@@ -806,6 +818,12 @@ class App(tk.Tk):
             self.meeting.save()
         m = storage.Meeting.load(self.meetings[sel[0]].folder)
         self.meeting = m
+        from .rawaudio import raw_files
+        if raw_files(m.folder) and not (m.audio_path and os.path.exists(m.audio_path)):
+            if messagebox.askyesno(APP_NAME, "Cuộc họp này có bản ghi âm bị dở dang (app bị tắt hoặc lỗi khi lưu).\n"
+                                   "Khôi phục file ghi âm và lập ký lục ngay?"):
+                self.recover_recording(m)
+                return
         self.show_meeting(m)
         self.nb.select(self.tab_min if m.minutes else self.tab_tr)
 
