@@ -40,18 +40,31 @@ $env:OLLAMA_MODELS = $OllamaModels
 
 # ---------------------------------------------------------------- 2. Ollama
 Step 2 "Tải và cài Ollama vào $OllamaDir"
-$ollamaExe = Join-Path $OllamaDir "ollama.exe"
-if (-not (Test-Path $ollamaExe)) {
+$defaultDir = Join-Path $env:LOCALAPPDATA "Programs\Ollama"
+function Find-Ollama {
+    foreach ($d in @($OllamaDir, $defaultDir)) {
+        if (Test-Path (Join-Path $d "ollama.exe")) { return $d }
+    }
+    return $null
+}
+$found = Find-Ollama
+if (-not $found) {
     $setup = Join-Path $env:TEMP "OllamaSetup.exe"
     Write-Host "Đang tải Ollama (khoảng 1 GB)..."
     curl.exe -L --fail --progress-bar -o $setup "https://ollama.com/download/OllamaSetup.exe"
     if ($LASTEXITCODE -ne 0) { Fail "Không tải được Ollama. Kiểm tra mạng rồi chạy lại." }
     Write-Host "Đang cài Ollama..."
-    Start-Process -FilePath $setup -ArgumentList "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$OllamaDir`"" -Wait
-    if (-not (Test-Path $ollamaExe)) { Fail "Cài Ollama chưa thành công." }
+    # Chỉ chờ bộ cài kết thúc (không chờ cửa sổ Ollama mà bộ cài tự mở sau khi cài xong)
+    $proc = Start-Process -FilePath $setup -ArgumentList "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$OllamaDir`"" -PassThru
+    $proc.WaitForExit()
+    foreach ($i in 1..30) { $found = Find-Ollama; if ($found) { break }; Start-Sleep 2 }
+    if (-not $found) { Fail "Cài Ollama chưa thành công." }
 } else {
-    Write-Host "Ollama đã có sẵn."
+    Write-Host "Ollama đã có sẵn ở $found"
 }
+$OllamaDir = $found
+$ollamaExe = Join-Path $OllamaDir "ollama.exe"
+Write-Host "Ollama: $OllamaDir"
 # Khởi động lại Ollama để dùng thư mục model trên ổ D
 Get-Process -Name "ollama app", "ollama" -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 2
