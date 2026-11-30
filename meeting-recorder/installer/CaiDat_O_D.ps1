@@ -32,6 +32,8 @@ if ((Resolve-Path $Here).Path.TrimEnd('\') -ne (Resolve-Path $AppDir).Path.TrimE
     robocopy $Here $AppDir /E /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { Fail "Không chép được ứng dụng (robocopy mã $LASTEXITCODE)." }
 }
+# Bỏ dấu "tải từ Internet" để Windows không chặn BienBan.exe và các DLL đi kèm
+Get-ChildItem -LiteralPath $Here, $AppDir -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
 # Lưu cấu hình / model / cuộc họp trên ổ D, cho cả các lần mở sau
 setx BIENBAN_HOME "$Root" | Out-Null
 setx OLLAMA_MODELS "$OllamaModels" | Out-Null
@@ -79,7 +81,18 @@ if (-not $ok) { Fail "Ollama không khởi động được." }
 # ---------------------------------------------------------------- 3. Chọn model + tải model giọng nói
 Step 3 "Kiểm tra cấu hình máy, tải model nhận dạng giọng nói (khoảng 2 GB)"
 Write-Host "Việc này mất vài phút, vui lòng chờ..."
-$p = Start-Process -FilePath (Join-Path $AppDir "BienBan.exe") -ArgumentList "--setup" -Wait -PassThru
+$exe = Join-Path $AppDir "BienBan.exe"
+try {
+    $p = Start-Process -FilePath $exe -ArgumentList "--setup" -PassThru -ErrorAction Stop
+    $p.WaitForExit()
+} catch {
+    Write-Host ""
+    Write-Host "Windows không cho chạy $exe ($($_.Exception.Message))." -ForegroundColor Yellow
+    Write-Host "Thường do phần mềm diệt virus / Smart App Control / chính sách IT chặn app chưa ký số." -ForegroundColor Yellow
+    Write-Host "Hãy bấm đúp $exe một lần: nếu hiện 'Windows protected your PC' bấm More info -> Run anyway," -ForegroundColor Yellow
+    Write-Host "rồi chạy lại file cài này. Nếu Windows báo bị chặn hẳn, chụp màn hình gửi lại." -ForegroundColor Yellow
+    Fail "Không chạy được BienBan.exe"
+}
 $log = Join-Path $Root "cai_dat.log"
 if (Test-Path $log) { Get-Content $log -Encoding UTF8 | Write-Host }
 if ($p.ExitCode -ne 0) { Fail "Tải model giọng nói chưa xong (xem $log). Kiểm tra mạng rồi chạy lại." }
